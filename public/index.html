@@ -1,0 +1,206 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <title>Аналитика вакансий HH.ru</title>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+  <style>
+    body { font-family: Arial, sans-serif; max-width: 1200px; margin: 0 auto; padding: 20px; background: #f5f5f5; }
+    h1 { color: #333; text-align: center; }
+    .controls { background: white; padding: 20px; border-radius: 8px; box-shadow: 0 2px 4px rgba(0,0,0,0.1); margin-bottom: 20px; }
+    .controls input { padding: 10px; width: 60%; border: 1px solid #ddd; border-radius: 4px; font-size: 16px; }
+    .controls button { padding: 10px 20px; background: #00a651; color: white; border: none; border-radius: 4px; cursor: pointer; font-size: 16px; margin-left: 10px; }
+    .controls button:hover { background: #008a42; }
+    .dashboard { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 20px; }
+    .card { background: white; padding: 20px; border-radius: 8px; box-shadow: 0 2px 4px rgba(0,0,0,0.1); }
+    .card h3 { margin-top: 0; color: #555; border-bottom: 2px solid #00a651; padding-bottom: 10px; }
+    .stats { display: flex; justify-content: space-around; margin-bottom: 20px; }
+    .stat-item { text-align: center; }
+    .stat-value { font-size: 24px; font-weight: bold; color: #00a651; }
+    .stat-label { font-size: 14px; color: #777; }
+    .loading { text-align: center; padding: 40px; color: #777; display: none; }
+    .error { color: red; text-align: center; padding: 20px; display: none; }
+    canvas { max-height: 300px; }
+    table { width: 100%; border-collapse: collapse; margin-top: 10px; }
+    th, td { padding: 8px; text-align: left; border-bottom: 1px solid #eee; }
+    th { background: #f9f9f9; }
+  </style>
+</head>
+<body>
+  <h1>📊 Аналитика вакансий HH.ru</h1>
+  
+  <div class="controls">
+    <input type="text" id="searchInput" placeholder="Введите запрос (например: Python разработчик)" value="Python разработчик" />
+    <button onclick="fetchAnalytics()">Анализировать</button>
+  </div>
+
+  <div id="loading" class="loading">Загрузка данных...</div>
+  <div id="error" class="error"></div>
+
+  <div id="results" style="display: none;">
+    <div class="stats">
+      <div class="stat-item">
+        <div class="stat-value" id="totalVacancies">0</div>
+        <div class="stat-label">Вакансий найдено</div>
+      </div>
+      <div class="stat-item">
+        <div class="stat-value" id="avgSalary">0</div>
+        <div class="stat-label">Средняя зарплата</div>
+      </div>
+      <div class="stat-item">
+        <div class="stat-value" id="medianSalary">0</div>
+        <div class="stat-label">Медианная зарплата</div>
+      </div>
+    </div>
+
+    <div class="dashboard">
+      <div class="card">
+        <h3>💰 Распределение зарплат</h3>
+        <canvas id="salaryChart"></canvas>
+        <div id="salaryRange" style="text-align: center; margin-top: 10px; font-size: 14px; color: #666;"></div>
+      </div>
+
+      <div class="card">
+        <h3>🛠 Топ навыков</h3>
+        <canvas id="skillsChart"></canvas>
+      </div>
+
+      <div class="card">
+        <h3>🌍 Топ регионов</h3>
+        <canvas id="citiesChart"></canvas>
+      </div>
+    </div>
+
+    <div class="card" style="margin-top: 20px;">
+      <h3>📋 Детализация навыков</h3>
+      <table id="skillsTable">
+        <thead><tr><th>Навык</th><th>Количество упоминаний</th></tr></thead>
+        <tbody></tbody>
+      </table>
+    </div>
+  </div>
+
+  <script>
+    let salaryChartInstance = null;
+    let skillsChartInstance = null;
+    let citiesChartInstance = null;
+
+    async function fetchAnalytics() {
+      const query = document.getElementById('searchInput').value.trim();
+      if (!query) return alert('Введите поисковый запрос');
+
+      document.getElementById('loading').style.display = 'block';
+      document.getElementById('error').style.display = 'none';
+      document.getElementById('results').style.display = 'none';
+
+      try {
+        const response = await fetch(`/hh/vacancies?text=${encodeURIComponent(query)}&analyze=true`);
+        const data = await response.json();
+
+        if (data.error) throw new Error(data.error);
+        if (!data.analytics) throw new Error('Нет данных для анализа');
+
+        displayResults(data.analytics);
+      } catch (err) {
+        document.getElementById('error').textContent = 'Ошибка: ' + err.message;
+        document.getElementById('error').style.display = 'block';
+      } finally {
+        document.getElementById('loading').style.display = 'none';
+      }
+    }
+
+    function displayResults(analytics) {
+      document.getElementById('results').style.display = 'block';
+      
+      // Основные статистики
+      document.getElementById('totalVacancies').textContent = analytics.totalVacancies;
+      document.getElementById('avgSalary').textContent = analytics.avgSalary.toLocaleString('ru-RU');
+      document.getElementById('medianSalary').textContent = analytics.salaryDistribution.median.toLocaleString('ru-RU');
+      
+      const currency = analytics.salaryCurrency || 'RUR';
+      document.getElementById('salaryRange').textContent = 
+        `Диапазон: ${analytics.salaryDistribution.min.toLocaleString()} - ${analytics.salaryDistribution.max.toLocaleString()} ${currency}`;
+
+      // График зарплат (простая гистограмма по диапазонам)
+      renderSalaryChart(analytics.salaryDistribution, currency);
+      
+      // График навыков
+      renderSkillsChart(analytics.topSkills);
+      renderSkillsTable(analytics.topSkills);
+      
+      // График городов
+      renderCitiesChart(analytics.topCities);
+    }
+
+    function renderSalaryChart(dist, currency) {
+      const ctx = document.getElementById('salaryChart').getContext('2d');
+      if (salaryChartInstance) salaryChartInstance.destroy();
+
+      salaryChartInstance = new Chart(ctx, {
+        type: 'bar',
+        data: {
+          labels: ['Минимум', 'Медиана', 'Максимум', 'Среднее'],
+          datasets: [{
+            label: `Зарплата (${currency})`,
+            data: [dist.min, dist.median, dist.max, Math.round((dist.min + dist.max) / 2)],
+            backgroundColor: ['#ff6384', '#36a2eb', '#4bc0c0', '#ffcd56']
+          }]
+        },
+        options: { responsive: true, maintainAspectRatio: false }
+      });
+    }
+
+    function renderSkillsChart(skills) {
+      const ctx = document.getElementById('skillsChart').getContext('2d');
+      if (skillsChartInstance) skillsChartInstance.destroy();
+
+      skillsChartInstance = new Chart(ctx, {
+        type: 'doughnut',
+        data: {
+          labels: skills.map(s => s.name),
+          datasets: [{
+            data: skills.map(s => s.count),
+            backgroundColor: [
+              '#ff6384', '#36a2eb', '#fe9b26', '#4bc0c0', '#9966ff',
+              '#ff9f40', '#c9cbcf', '#00a651', '#e7e9ed', '#7d8ea0'
+            ]
+          }]
+        },
+        options: { responsive: true, maintainAspectRatio: false }
+      });
+    }
+
+    function renderSkillsTable(skills) {
+      const tbody = document.querySelector('#skillsTable tbody');
+      tbody.innerHTML = '';
+      skills.forEach(skill => {
+        const row = `<tr><td>${skill.name}</td><td>${skill.count}</td></tr>`;
+        tbody.innerHTML += row;
+      });
+    }
+
+    function renderCitiesChart(cities) {
+      const ctx = document.getElementById('citiesChart').getContext('2d');
+      if (citiesChartInstance) citiesChartInstance.destroy();
+
+      citiesChartInstance = new Chart(ctx, {
+        type: 'pie',
+        data: {
+          labels: cities.map(c => c.name),
+          datasets: [{
+            data: cities.map(c => c.count),
+            backgroundColor: [
+              '#ff6384', '#36a2eb', '#fe9b26', '#4bc0c0', '#9966ff',
+              '#ff9f40', '#c9cbcf', '#00a651', '#e7e9ed', '#7d8ea0'
+            ]
+          }]
+        },
+        options: { responsive: true, maintainAspectRatio: false }
+      });
+    }
+
+    // Загрузить данные при старте
+    window.onload = () => fetchAnalytics();
+  </script>
+</body>
+</html>
